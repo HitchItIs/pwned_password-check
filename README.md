@@ -1,104 +1,103 @@
 # Password Leak Checker
 
-Python CLI tool to check passwords against the Have I Been Pwned (HIBP) Pwned Passwords API with a privacy-preserving k-anonymity flow and asynchronous bulk processing.
+A Python command-line tool that checks whether a password appears in the Have I Been Pwned (HIBP) Pwned Passwords dataset.
 
-## Privacy & Security Blueprint
+The project focuses on understanding the range-query approach, API integration, bounded asynchronous batch processing, and careful handling of password input.
 
-This project prioritizes password confidentiality and controlled in-memory handling.
+## Privacy model
 
-1. **K-Anonymity Principle**
-   - `security.get_hash(password)` computes the SHA-1 digest locally.
-   - `security.slicer(hash_wert)` splits the digest into a 5-character prefix and suffix.
-   - `api_client.request_api_data(request_prefix)` sends only the prefix to `https://api.pwnedpasswords.com/range/{prefix}`.
-   - `api_client.get_leak_count(hashes_data, target_suffix)` compares the suffix locally.
-   - Result: plaintext passwords and full hashes are never transmitted.
+The checker uses the Pwned Passwords range API:
 
-2. **Memory Hygiene via Mutable Buffers**
-   - Interactive flow (`pwned_checker.py`) converts input into `bytearray` and wipes it in a `finally` block.
-   - File-processing flow (`processor._check_password`) follows the same zeroization pattern.
-   - This reduces residual sensitive data in process memory after processing.
+1. The SHA-1 digest is calculated locally.
+2. Only the first five hexadecimal characters (the prefix) are sent to the HIBP range endpoint.
+3. The API returns matching hash suffixes for that prefix.
+4. The remaining hash suffix is compared locally.
+
+Plaintext passwords and complete SHA-1 hashes are not sent to the API.
+
+**Important:** SHA-1 is used here because it is part of the HIBP range protocol. It is not a recommendation to use SHA-1 for password storage. A result of `SAFE` only means that the queried dataset returned no matching hash at the time of the request; it does not prove that a password is strong or impossible to guess.
+
+## Features
+
+- Interactive password checks using hidden terminal input.
+- Batch processing of a UTF-8 text file containing one password per line.
+- Asynchronous file reading with `aiofiles`.
+- Bounded in-flight tasks to avoid creating an unbounded number of requests.
+- Request concurrency control and token-bucket rate limiting.
+- Retry handling for HTTP rate-limit and selected server-error responses.
+- Unit tests for hashing and mutable-buffer clearing.
+
+The application overwrites its mutable `bytearray` input buffers after processing. This is best-effort cleanup only: Python strings are immutable, and the interpreter or libraries may create copies that cannot be reliably erased. Do not treat this as guaranteed secure memory erasure.
+
+## Requirements
+
+- Python 3.9 or newer
+- Dependencies listed in `requirements.txt`
+
+## Installation
+
+```bash
+python -m venv .venv
+```
+
+Activate the environment, then install the dependencies:
+
+**Windows PowerShell**
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+**Linux / macOS**
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
 ## Usage
 
-### 1) Install dependencies
-
-```bash
-pip install -r requirements.txt
-pip install requests
-```
-
-### 2) Interactive mode (single password)
+### Interactive mode
 
 ```bash
 python pwned_checker.py
 ```
 
-- Enter a password at the prompt.
-- Type `exit` to close the session.
+Enter a password when prompted. Type `exit` to leave the application.
 
-### 3) File mode (bulk check, async)
+### Batch mode
+
+Create a UTF-8 text file with one password per line, then run:
 
 ```bash
-python pwned_checker.py /path/to/passwords.txt
+python pwned_checker.py ./passwords.txt
 ```
 
-- Input file: one password per line (UTF-8 text file).
-- Empty lines are skipped.
+The program prints one result per input line:
 
-## Architecture & Technical Design
+- `PWNED`: the queried dataset reports one or more matches.
+- `SAFE`: no matching suffix was returned.
+- `ERROR`: the API request did not return usable data.
 
-### Runtime Components
+Only process password data that you are authorised to handle. Keep input files local and do not commit them to the repository.
 
-- **`pwned_checker.py`**: CLI entry point, mode switch (interactive vs file), async event-loop bootstrap.
-- **`processor.py`**: asynchronous file ingestion + in-flight task orchestration for batch checks.
-- **`api_client.py`**: HTTP access, retry policy, rate-limiting decorator, suffix leak count lookup.
-- **`security.py`**: SHA-1 hashing and prefix/suffix slicing for the k-anonymity protocol.
+## Project structure
 
-### Data Flow (Interactive + Batch)
+| File | Responsibility |
+| --- | --- |
+| `pwned_checker.py` | CLI entry point and interactive flow |
+| `security.py` | Local SHA-1 hashing, hash splitting, mutable-buffer cleanup |
+| `api_client.py` | HIBP range requests, rate limiting, retry handling |
+| `processor.py` | Streaming file input and bounded asynchronous batch processing |
+| `test_security.py` | Unit tests for security helpers |
 
-```mermaid
-flowchart TD
-    A[Password Input] --> B[get_hash in security.py]
-    B --> C[slicer in security.py]
-    C --> D[request_api_data in api_client.py]
-    D --> E[get_leak_count in api_client.py]
-    E --> F[CLI result output]
+## Tests
 
-    A2[Passwords file] --> G[read_passwords in processor.py]
-    G --> H[_check_password tasks]
-    H --> B
+Run the test suite with:
+
+```bash
+python -m unittest discover -v
 ```
 
-### Async-Pipeline
+## Scope and limitations
 
-- `processor.read_passwords(file_path)` uses **`aiofiles`** with `async for` to stream input line-by-line instead of loading the entire file into memory.
-- `processor.process_password_file(...)` creates async tasks (`asyncio.create_task`) and keeps a bounded in-flight set (`max_in_flight`, default `20`).
-- Completion handling uses `asyncio.wait(..., return_when=asyncio.FIRST_COMPLETED)` to continuously drain finished checks and keep throughput stable.
-
-### Throttling-Engine
-
-`api_client.rate_limited(max_concurrent, requests_per_second)` wraps async API calls with two coordinated controls:
-
-1. **Concurrency Guard**: `asyncio.Semaphore(max_concurrent)` limits simultaneous request execution.
-2. **Token Bucket**: `_RateLimitState.acquire_token()` refills tokens over time (`monotonic()` based) and enforces average request rate (`requests_per_second`).
-
-`request_api_data` is decorated with:
-
-```python
-@rate_limited(max_concurrent=5, requests_per_second=8)
-```
-
-This means requests must pass both the token budget and semaphore gate before dispatch.
-
-### Resilience Layer (Exponential Backoff)
-
-- Retry-enabled statuses: `{429, 500, 502, 503, 504}` (`RETRY_STATUS_CODES` in `api_client.py`).
-- Retry delay schedule (`RETRY_DELAYS`): **`[0.5, 1, 2, 5, 20, 60]`** seconds.
-- `api_client.request_api_data` applies increasing waits and then continues retries with the maximum delay (`60s`) for subsequent attempts.
-- Non-retryable responses return an empty payload to the caller, which is surfaced as an error status in CLI output.
-
-## Operational Notes
-
-- The HTTP call runs via `requests.get(..., timeout=5)` inside `asyncio.to_thread(...)` so network I/O does not block the event loop.
-- Batch mode progress is logged every `progress_interval` items (default: `100`).
-- Output states in batch mode: `SAFE`, `PWNED`, `ERROR`.
+This is a learning project, not a production password-management or security-audit product. It depends on the availability and current contents of the HIBP service, and it does not assess password strength, reuse across private systems, or whether an account itself has been compromised.

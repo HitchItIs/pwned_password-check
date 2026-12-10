@@ -4,7 +4,7 @@ import sys
 
 from api_client import get_leak_count, request_api_data
 from processor import process_password_file
-from security import get_hash, slicer
+from security import get_hash, slicer, zero_buffer
 
 
 def get_password_as_bytearray():
@@ -37,9 +37,7 @@ async def interactive_main():
             else:
                 print("Your password is secure.....for now!")
         finally:
-            # try...finally guarantees deterministic buffer cleanup even on errors.
-            for index in range(len(password_bytes)):
-                password_bytes[index] = 0x00
+            zero_buffer(password_bytes)
             del password_bytes
 
 

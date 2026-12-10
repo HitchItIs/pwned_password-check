@@ -1,103 +1,83 @@
 # Password Leak Checker
 
-A Python command-line tool that checks whether a password appears in the Have I Been Pwned (HIBP) Pwned Passwords dataset.
+A Python command line tool that checks whether a password appears in the Have I Been Pwned Pwned Passwords dataset.
 
-The project focuses on understanding the range-query approach, API integration, bounded asynchronous batch processing, and careful handling of password input.
+I built this project to learn more about API requests, privacy, asynchronous processing, and handling user input.
 
-## Privacy model
+## How the check works
 
-The checker uses the Pwned Passwords range API:
+The program calculates a SHA1 hash on the local machine. It sends only the first five characters of that hash to the Pwned Passwords range API. The service returns matching hash endings for that prefix, and the program checks the remaining characters locally.
 
-1. The SHA-1 digest is calculated locally.
-2. Only the first five hexadecimal characters (the prefix) are sent to the HIBP range endpoint.
-3. The API returns matching hash suffixes for that prefix.
-4. The remaining hash suffix is compared locally.
+The password itself and the complete hash are not sent to the service.
 
-Plaintext passwords and complete SHA-1 hashes are not sent to the API.
-
-**Important:** SHA-1 is used here because it is part of the HIBP range protocol. It is not a recommendation to use SHA-1 for password storage. A result of `SAFE` only means that the queried dataset returned no matching hash at the time of the request; it does not prove that a password is strong or impossible to guess.
+SHA1 is used because it is part of the range API protocol. It should not be used as a password storage method. A result of `SAFE` only means that no match was returned by the queried dataset. It does not prove that a password is strong or impossible to guess.
 
 ## Features
 
-- Interactive password checks using hidden terminal input.
-- Batch processing of a UTF-8 text file containing one password per line.
-- Asynchronous file reading with `aiofiles`.
-- Bounded in-flight tasks to avoid creating an unbounded number of requests.
-- Request concurrency control and token-bucket rate limiting.
-- Retry handling for HTTP rate-limit and selected server-error responses.
-- Unit tests for hashing and mutable-buffer clearing.
+The tool has an interactive mode for checking one password and a batch mode for checking a text file. Batch processing reads the file as it goes and keeps the number of active tasks under a configured limit. Requests are also limited, and selected temporary server errors are retried.
 
-The application overwrites its mutable `bytearray` input buffers after processing. This is best-effort cleanup only: Python strings are immutable, and the interpreter or libraries may create copies that cannot be reliably erased. Do not treat this as guaranteed secure memory erasure.
+The program overwrites its mutable input buffer after processing. This is a best effort cleanup only. Python and its libraries can create other copies of a value, so this cannot guarantee that all traces are removed from memory.
 
-## Requirements
+## Install
 
-- Python 3.9 or newer
-- Dependencies listed in `requirements.txt`
+You need Python 3.9 or newer.
 
-## Installation
+Create a virtual environment and install the requirements:
 
 ```bash
 python -m venv .venv
 ```
 
-Activate the environment, then install the dependencies:
+On Windows PowerShell:
 
-**Windows PowerShell**
 ```powershell
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-**Linux / macOS**
+On Linux or macOS:
+
 ```bash
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-## Usage
+## Use it
 
-### Interactive mode
+Start interactive mode:
 
 ```bash
 python pwned_checker.py
 ```
 
-Enter a password when prompted. Type `exit` to leave the application.
-
-### Batch mode
-
-Create a UTF-8 text file with one password per line, then run:
+To check a text file with one password on each line:
 
 ```bash
 python pwned_checker.py ./passwords.txt
 ```
 
-The program prints one result per input line:
+The program prints one of three results. `PWNED` means the dataset contains a match. `SAFE` means no match was found. `ERROR` means the request did not return usable data.
 
-- `PWNED`: the queried dataset reports one or more matches.
-- `SAFE`: no matching suffix was returned.
-- `ERROR`: the API request did not return usable data.
+Only use password data that you are allowed to handle. Keep input files private and never commit them to this repository.
 
-Only process password data that you are authorised to handle. Keep input files local and do not commit them to the repository.
-
-## Project structure
-
-| File | Responsibility |
-| --- | --- |
-| `pwned_checker.py` | CLI entry point and interactive flow |
-| `security.py` | Local SHA-1 hashing, hash splitting, mutable-buffer cleanup |
-| `api_client.py` | HIBP range requests, rate limiting, retry handling |
-| `processor.py` | Streaming file input and bounded asynchronous batch processing |
-| `test_security.py` | Unit tests for security helpers |
-
-## Tests
-
-Run the test suite with:
+## Run the tests
 
 ```bash
 python -m unittest discover -v
 ```
 
-## Scope and limitations
+## Project files
 
-This is a learning project, not a production password-management or security-audit product. It depends on the availability and current contents of the HIBP service, and it does not assess password strength, reuse across private systems, or whether an account itself has been compromised.
+`pwned_checker.py` starts the program.
+
+`security.py` contains the hashing and buffer cleanup functions.
+
+`api_client.py` handles requests, rate limits, and retries.
+
+`processor.py` reads input files and manages batch processing.
+
+`test_security.py` contains tests for the security helper functions.
+
+## Limitations
+
+This is a learning project, not a production password audit tool. It depends on the HIBP service and the data available from that service. It does not check password strength, password reuse on private systems, or whether an account has been accessed by someone else.

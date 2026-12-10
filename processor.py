@@ -3,7 +3,7 @@ import asyncio
 import aiofiles
 
 from api_client import get_leak_count, request_api_data
-from security import get_hash, slicer
+from security import get_hash, slicer, zero_buffer
 
 
 async def read_passwords(file_path):
@@ -31,8 +31,7 @@ async def _check_password(password_text):
             return "PWNED", count
         return "SAFE", 0
     finally:
-        for index in range(len(password_bytes)):
-            password_bytes[index] = 0x00
+        zero_buffer(password_bytes)
         del password_bytes
 
 
@@ -47,6 +46,11 @@ def _log_result(processed_count, status, leak_count):
 
 
 async def process_password_file(file_path, progress_interval=100, max_in_flight=20):
+    if progress_interval < 1:
+        raise ValueError("progress_interval must be >= 1")
+    if max_in_flight < 1:
+        raise ValueError("max_in_flight must be >= 1")
+
     processed_count = 0
     in_flight = set()
 
